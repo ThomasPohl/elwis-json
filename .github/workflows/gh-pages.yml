@@ -1,31 +1,31 @@
-name: Build and Deploy github pages
-on: [push]
+name: Build and deploy
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  # Check for changed catalogues on the first day of every month
+  schedule:
+    - cron: "17 4 1 * *"
+  workflow_dispatch:
 permissions:
   contents: write
+concurrency: ci-${{ github.ref }}
 jobs:
   build-and-deploy:
-    concurrency: ci-${{ github.ref }} # Recommended if you intend to make multiple deployments in quick succession.
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout 🛎️
-        uses: actions/checkout@v3
-
-      - name: Cache 📦
-        uses: actions/cache@v2
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
-          path: |
-            node_modules
-            cache
-          key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
-          restore-keys: |
-            ${{ runner.os }}-node-
-      
-      - name: Install and Build 🔧 # This example project is built using npm and outputs the result to the 'build' folder. Replace with the commands required to build your project, or remove this step entirely if your site is pre-built.
-        run: |
-          npm ci
-          node index.mjs
-
-      - name: Deploy 🚀
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      # Fails without publishing anything if the data is incomplete
+      - run: npm run build
+      - name: Deploy
+        if: github.ref == 'refs/heads/main'
         uses: JamesIves/github-pages-deploy-action@v4
         with:
-          folder: data # The folder the action should deploy.
+          folder: data

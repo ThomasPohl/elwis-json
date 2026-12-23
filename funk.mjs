@@ -1,155 +1,68 @@
-import {getDocument} from "pdfjs-dist/legacy/build/pdf.mjs";
+import { joinLines, readPdfLines } from "./pdf.mjs";
 
-export class FunkParser {
+/** Question numbers, answer letters and headings are in the left column. */
+const LEFT_COLUMN = 80;
 
-    async getJsonData(siteContent, categoryMode) {
-        console.log("==== Loding Funk ====");
-        const skipPatterns = [
-            /^Gesamtfragen.*/,
-            /^Alle Rechte vorbehalten.*/,
-            /^Stand\:.*/,
-            /^nur mit ausdr.*/,
-            /^Mobiler Seefunkdienst für das beschränkt gültige Funkbetriebszeugnis \(Short Range Certificate, SRC\)$/,
-            /^Fragenkatalog für das allgemeine Funkbetriebszeugnis \(Long Range Certificate – LRC\)$/,
-            /^FRAGENKATALOG FÜR DAS UKW-SPRECHFUNKZEUGNIS \(UBI\) \/ STAND: 08\/23$/,
-            /^für das allgemeine Funkbetriebszeugnis \(Long Range Certificate – LRC\)$/,
-            /^Mobiler Seefunkdienst und Mobiler Seefunkdienst über Satelliten$/,
-            /^.*Richtig ist immer.*/,
-            /^.*redaktionellen Servic.*/,
-            /^.*Verkehrsblatt.*/,
-        ]
-        //Parse as PDF
-        const uint8Array = new Uint8Array(siteContent);
-        const loadingTask = getDocument(uint8Array);
-        const pdf = await loadingTask.promise;
-        const data = {};
-        let question = null;
-        let pdfLines = [];
-        let unprocessedCatText = null;
-        let beforeAnswers = false;
-        let categoriesPage = false;
-        let categories = [];
+export async function parseFunkCatalog(data) {
+    return parseFunkLines(await readPdfLines(data));
+}
 
-        for (let currentPage = 1; currentPage <= pdf.numPages; currentPage++) {
-            if (categoriesPage) {
-                console.log("Exiting Categories Page");
-                categoriesPage = false;
-            }
-            const page = await pdf.getPage(currentPage);
-            const content = await page.getTextContent();
-            for (let i = 0; i < content.items.length; i++) {
-                const item = content.items[i];
-                //console.log(item);
-                //Concat all non EOL lines
-                let text = item.str;
+/** Parses the lines of a catalogue. Returns the questions sorted by number. */
+export function parseFunkLines(lines) {
+    const questions = [];
+    let question = null;
+    // The lines of the question or answer that is currently being read
+    let part = null;
 
-                if (i < content.items.length && !item.hasEOL) {
-                    i++
-                    while (i < content.items.length && !content.items[i].hasEOL) {
-                        //console.log(content.items[j].hasEOL);
-                        text += content.items[i].str;
-                        i++;
-                    }
-                }
-                pdfLines.push(text);
-                if (skipPatterns.some((pattern) => text.match(pattern))) {
-                    continue;
-                }
-                if (text.trim().match(/^.*FRAGENKATALOG.*/i)) {
-                    console.log("Entering Categories Page " + text);
-                    categoriesPage = true;
-                } else if (text.match(/.*\s+.*Fragen.*/)) {
-                    console.log("Category: " + text);
-                    let catEndIndex = text.indexOf("…");
-                    if (catEndIndex === -1) {
-                        catEndIndex = text.indexOf("..");
-                    }
-                    if (catEndIndex === -1) {
-                        catEndIndex = text.indexOf("Fragen");
-                    }
-                    let catName = text.substring(0, catEndIndex).trim();
-                    if (unprocessedCatText != null && categoryMode === "idInSuffix") {
-                        catName = unprocessedCatText + " " + catName;
-                        unprocessedCatText = null;
-
-                    }
-                    catName = catName.replace(/[<>:"\/\\|?*]/g, '_');
-                    console.log("CatName: " + catName);
-                    let questionsStr = text.substring(text.indexOf("Fragen ") + 7);
-                    let startQuestion = parseInt(questionsStr.substring(0, questionsStr.indexOf(" ")), 10);
-                    let endQuestionMatch = questionsStr.match(/ [-–] (\d+)/);
-                    let endQuestion = endQuestionMatch ? parseInt(endQuestionMatch[1], 10) : null;
-                    console.log("Start: " + startQuestion + " End: " + endQuestion);
-                    categories.push({name: catName, start: startQuestion, end: endQuestion});
-                } else if (categoriesPage && categoryMode !== "inline") {
-                    console.log("Unprocessed CatText: " + text);
-                    if (categoryMode === "idInPrefix") {
-                        categories[categories.length - 1].name += " " + text;
-                        console.log("appended CatName: " + categories[categories.length - 1].name);
-                    } else if (categoryMode === "idInSuffix") {
-                        if (unprocessedCatText == null) {
-                            unprocessedCatText = text;
-                        } else {
-                            unprocessedCatText += " " + text;
-                        }
-                    } else {
-                        console.log("Unknown category mode: " + categoryMode);
-                    }
-                } else if (text.match(/^\d+\./)) {
-                    //console.log(text);
-                    if (question) {
-                        this.save(data, question, categories);
-                    }
-                    beforeAnswers = true;
-                    let dotIndex = text.indexOf('.');
-                    question = {
-                        id: text.substring(0, dotIndex),
-                        text: text.substring(dotIndex + 2).replace(/ \[\d+\]/g, ''),
-                        answers: []
-                    };
-                    //console.log("Question: "+question.id+":" + question.text);
-                    //console.log("Question: "+question.id);
-
-                } else if (text.match(/^.\)/)) {
-                    beforeAnswers = false;
-                    let braceIndex = text.indexOf(')');
-                    question.answers.push(text.substring(braceIndex + 2));
-                    //console.log("Answer: "+question.answers[question.answers.length - 1]);
-                } else if (beforeAnswers) {
-                    //console.log("Questionextension: "+question.text);
-                    question.text += " " + text.replace(/ ?\[\d+\]/g, '');
-                } else if (question) {
-                    question.answers[question.answers.length - 1] += " " + text;
-                    //console.log("Answerextension: "+question.answers[question.answers.length - 1]);
-                }
-
-
-            }
-
+    for (const { x, text } of lines) {
+        const left = x < LEFT_COLUMN;
+        const number = left && text.match(/^(\d+)\s*\.(?:\s+(.*))?$/);
+        const answer = left && text.match(/^[a-d1-4]\s*\)(?:\s*(.*))?$/);
+        if (number) {
+            part = [];
+            question = { id: number[1], text: part, answers: [] };
+            questions.push(question);
+            push(part, number[2]);
+        } else if (answer && question) {
+            part = [];
+            question.answers.push(part);
+            push(part, answer[1]);
+        } else if (left && /^[IVX]+\s*\.?\s/.test(text)) {
+            // Heading of the next category
+            part = null;
+        } else if (part) {
+            part.push(text);
         }
-        if (question) {
-            this.save(data, question, categories);
-        }
-        /*data.forEach((cat, questions) => {
-            //console.log("Category: " + cat);
-            questions.forEach((question) => {
-                if (question.answers.length != 4) {
-                    console.log(question.id);
-                }
-            });
-        })*/
-        return data;
     }
 
-    save(data, question, categories) {
-        let cat = categories.find((cat) => cat.start <= question.id && (!cat.end || cat.end >= question.id)).name;
-        if (!cat) {
-            console.log("Category not found for question " + question.id);
-            cat = "Unknown";
-        }
-        if (!data[cat]) {
-            data[cat] = [];
-        }
-        data[cat].push(question);
+    return questions
+        .map(({ id, text, answers }) => ({
+            id,
+            // Every question is followed by its number in brackets, sometimes with a typo
+            text: joinLines(text).replace(/\s*\[\s*\d+\s*\]/g, ""),
+            answers: answers.map(joinLines),
+        }))
+        .sort((a, b) => a.id - b.id);
+}
+
+function push(part, text) {
+    if (text) {
+        part.push(text);
     }
+}
+
+export async function parseFunkDistribution(data) {
+    return parseFunkDistributionLines(await readPdfLines(data));
+}
+
+/** The table has one column per sheet. Its rows look like "2 I 5 4 6 …": row, category, question numbers. */
+export function parseFunkDistributionLines(lines) {
+    const rows = lines
+        .map(({ text }) => text.match(/^\d+ [IVX]+ (\d+(?: \d+)+)$/)?.[1].split(" "))
+        .filter(Boolean);
+    const count = rows[0]?.length ?? 0;
+    return Array.from({ length: count }, (_, i) => ({
+        id: `${i + 1}`,
+        questions: rows.map((row) => row[i]),
+    }));
 }
