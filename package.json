@@ -1,10 +1,11 @@
 {
   "name": "elwis-json",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Questions for the German boating licences as JSON, taken from elwis.de",
+  "main": "index.mjs",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "build": "node index.mjs",
+    "test": "node --test"
   },
   "repository": {
     "type": "git",
@@ -17,8 +18,12 @@
   },
   "homepage": "https://github.com/ThomasPohl/elwis-json#readme",
   "dependencies": {
-    "axios": "^1.6.1",
-    "cheerio": "^1.0.0-rc.12",
-    "pdfjs-dist": "^4.0.189"
+    "cheerio": "^1.2.0",
+    "pdfjs-dist": "^6.5.438"
+  },
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.13"
   }
 }
